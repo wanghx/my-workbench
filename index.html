@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>数据分析工作台</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+</head>
+<body>
+<div id="app">
+  <!-- 左侧菜单 -->
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <span class="logo-icon">◆</span>
+      <span>我的工作台</span>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-item" :class="{ active: activeMenu === 'analysis' }" @click="activeMenu = 'analysis'">
+        <span class="nav-icon">📊</span>
+        <span>数据分析</span>
+      </div>
+      <div class="nav-item" :class="{ active: activeMenu === 'projects' }" @click="activeMenu = 'projects'">
+        <span class="nav-icon"></span>
+        <span>我的项目</span>
+      </div>
+    </nav>
+  </aside>
+
+  <!-- 主内容区 -->
+  <main class="main-content">
+    <div v-if="activeMenu === 'analysis'" class="page">
+      <header class="page-header">
+        <h1>数据分析</h1>
+        <p class="page-desc">
+          上传 Excel 埋点数据文件，自动生成分析报告
+          <span v-if="cacheInfo" class="cache-badge">📌 {{ cacheInfo }}</span>
+        </p>
+      </header>
+
+      <!-- 文件上传区 -->
+      <section class="upload-section">
+        <div class="upload-area" :class="{ dragover: isDragOver }"
+             @dragover.prevent="isDragOver = true"
+             @dragleave="isDragOver = false"
+             @drop.prevent="handleDrop"
+             @click="$refs.fileInput.click()">
+          <input ref="fileInput" type="file" accept=".xls,.xlsx,.csv" multiple @change="handleFileSelect" style="display:none">
+          <div class="upload-icon"></div>
+          <div class="upload-text">拖拽文件到此处，或 <span class="upload-link">点击上传</span></div>
+          <div class="upload-hint">支持 .xls / .xlsx / .csv，可同时上传多个文件</div>
+        </div>
+
+        <div v-if="uploadedFiles.length" class="file-list">
+          <div class="file-item" v-for="(f, i) in uploadedFiles" :key="i">
+            <span class="file-name">📄 {{ f.name }}</span>
+            <span class="file-size">{{ f.rows }} 行</span>
+            <button class="btn-remove" @click="removeFile(i)">✕</button>
+          </div>
+          <div class="file-actions">
+            <button class="btn btn-primary" @click="analyzeData" :disabled="loading || uploadedFiles.length === 0">
+              {{ loading ? '分析中...' : '开始分析' }}
+            </button>
+            <button class="btn btn-outline" @click="clearAll">清空全部</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 加载状态 -->
+      <div v-if="loading" class="loading-overlay">
+        <div class="spinner"></div>
+        <p>正在解析数据，请稍候...</p>
+      </div>
+
+      <!-- 分析结果 -->
+      <div v-if="analyzed && !loading">
+        <!-- 总览 -->
+        <section class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-label">总数据量</div>
+            <div class="stat-value">{{ formatNumber(stats.totalRows) }}</div>
+            <div class="stat-sub">埋点记录总数</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">总 UV</div>
+            <div class="stat-value">{{ formatNumber(stats.totalUV) }}</div>
+            <div class="stat-sub">独立用户数</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">活跃门店</div>
+            <div class="stat-value">{{ stats.activeShops }}</div>
+            <div class="stat-sub">产生数据的门店</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">数据日期</div>
+            <div class="stat-value date-range">{{ stats.dateRange }}</div>
+            <div class="stat-sub">数据覆盖范围</div>
+          </div>
+        </section>
+
+        <!-- 分析一：话术助理 → 各操作模块 -->
+        <section class="analysis-section">
+          <h2 class="analysis-title">分析一：话术助理 → 各操作模块</h2>
+          <div class="table-wrapper">
+            <table class="analysis-table">
+              <thead>
+                <tr>
+                  <th>角色</th>
+                  <th>话术首页使用人数</th>
+                  <th>话术首页 → 车辆话术</th>
+                  <th>首页 → 录音分析</th>
+                  <th>首页 → 话术卡片</th>
+                  <th>首页 → 微信分析</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template v-for="row in analysis1.rows" :key="row.role">
+                  <tr :class="{ 'row-total': row.role === '合计' }">
+                    <td class="td-role">{{ row.role }}</td>
+                    <td>{{ row.homeUsers }}</td>
+                    <td>{{ row.vehicleUsers }}人，{{ row.vehiclePct }}%</td>
+                    <td>{{ row.recordingUsers }}人，{{ row.recordingPct }}%</td>
+                    <td>{{ row.scriptCardUsers }}人，{{ row.scriptCardPct }}%</td>
+                    <td>{{ row.wechatUsers }}人，{{ row.wechatPct }}%</td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 分析二：AI跟进 → 具体操作 -->
+        <section class="analysis-section">
+          <h2 class="analysis-title">分析二：AI跟进 → 具体操作</h2>
+          <div class="table-wrapper">
+            <table class="analysis-table">
+              <thead>
+                <tr>
+                  <th>角色</th>
+                  <th>AI跟进曝光用户</th>
+                  <th>按住开始录音</th>
+                  <th>上传录音文件</th>
+                  <th>上传微信截图</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template v-for="row in analysis2.rows" :key="row.role">
+                  <tr :class="{ 'row-total': row.role === '合计' }">
+                    <td class="td-role">{{ row.role }}</td>
+                    <td>{{ row.exposedUsers }}</td>
+                    <td>{{ row.startRecordUsers }}人，{{ row.startRecordPct }}%</td>
+                    <td>{{ row.uploadRecordUsers }}人，{{ row.uploadRecordPct }}%</td>
+                    <td>{{ row.uploadWxUsers }}人，{{ row.uploadWxPct }}%</td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 分析三：各功能模块截止日留存分析 -->
+        <section class="analysis-section">
+          <h2 class="analysis-title">分析三：各功能模块截止日留存分析（截止日 {{ stats.lastDate }}）</h2>
+          <div class="table-wrapper">
+            <table class="analysis-table">
+              <thead>
+                <tr>
+                  <th>功能模块</th>
+                  <th>历史总用户</th>
+                  <th>截止日当周仍活跃</th>
+                  <th>截止日留存率</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in analysis3.rows" :key="row.module">
+                  <td class="td-role">{{ row.module }}</td>
+                  <td>{{ row.totalUsers }}</td>
+                  <td>{{ row.activeUsers }}</td>
+                  <td>{{ row.retentionRate }}%</td>
+                </tr>
+                <tr class="row-total" v-if="analysis3.total">
+                  <td class="td-role">合计</td>
+                  <td>{{ analysis3.total.totalUsers }}</td>
+                  <td>{{ analysis3.total.activeUsers }}</td>
+                  <td>{{ analysis3.total.retentionRate }}%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 分析四：各功能模块周活跃趋势 -->
+        <section class="analysis-section">
+          <h2 class="analysis-title">分析四：各功能模块周活跃趋势</h2>
+          <div class="chart-box full-width">
+            <div ref="weekTrendChart" class="chart-container"></div>
+          </div>
+          <div class="table-wrapper" style="margin-top: 16px;">
+            <table class="analysis-table week-trend-table">
+              <thead>
+                <tr>
+                  <th>功能模块</th>
+                  <th v-for="(w, i) in weekLabels" :key="i">{{ w }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in weekTrendData" :key="row.module">
+                  <td class="td-role">{{ row.module }}</td>
+                  <td v-for="(val, i) in row.weeksCount" :key="i">{{ val }}</td>
+                </tr>
+                <tr class="row-total" v-if="weekTrendTotal.length">
+                  <td class="td-role">合计</td>
+                  <td v-for="(val, i) in weekTrendTotal" :key="i">{{ val }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- AI建议 -->
+        <section class="ai-suggestion-section">
+          <h2 class="analysis-title">
+            <span class="ai-icon">🤖</span>
+            AI 智能建议
+          </h2>
+          <div class="suggestion-list">
+            <div class="suggestion-item" v-for="(s, i) in suggestions" :key="i" :class="'priority-' + s.priority">
+              <div class="suggestion-badge">{{ s.priority }}</div>
+              <div class="suggestion-content">
+                <div class="suggestion-title">{{ s.title }}</div>
+                <div class="suggestion-desc">{{ s.desc }}</div>
+                <div class="suggestion-data" v-if="s.data">{{ s.data }}</div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 空状态 -->
+      <div v-if="!analyzed && !loading" class="empty-state">
+        <div class="empty-icon">📋</div>
+        <p>请上传 Excel 文件后点击「开始分析」</p>
+      </div>
+    </div>
+
+    <!-- 我的项目页 -->
+    <div v-if="activeMenu === 'projects'" class="page">
+      <header class="page-header">
+        <h1>我的项目</h1>
+        <p class="page-desc">管理你的数据分析项目</p>
+      </header>
+      <div class="empty-state">
+        <div class="empty-icon">📁</div>
+        <p>暂无项目</p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="js/app.js"></script>
+</body>
+</html>
